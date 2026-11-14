@@ -108,8 +108,11 @@ def trace_row(controller: RobonionController, inputs: tuple, root_pose: np.ndarr
     }
 
 
-def main() -> None:
-    cfg = MpcHumanoidRobonionEnvCfg()
+def main(
+    env_cfg_cls: type[MpcHumanoidRobonionEnvCfg] = MpcHumanoidRobonionEnvCfg,
+    controller_cls: type[RobonionController] = RobonionController,
+) -> None:
+    cfg = env_cfg_cls()
     cfg.scene.num_envs = 1
     cfg.seed = args.seed
     cfg.sim.device = args.device
@@ -139,7 +142,7 @@ def main() -> None:
         first_swing=0 if args.vy > 0 else 1,
         ramp_steps=args.ramp_steps,
     )
-    controller = RobonionController(
+    controller = controller_cls(
         act_names, q_default_act, env.step_dt, params, arms=not args.no_arms, hip_yaw=not args.no_hip_yaw
     )
 

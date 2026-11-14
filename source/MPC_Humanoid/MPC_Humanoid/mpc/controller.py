@@ -70,7 +70,7 @@ CALM_DCM, CALM_SPEED, CALM_TIME = 0.01, 0.03, 0.2
 # NMPC at 100 Hz under the 200 Hz estimation and gait logic, so the edge and touchdown tuning stays at 5 ms
 # (docs/stage3.md, decision of 2026-10-07)
 NMPC_EVERY = 2
-CATCH_UNTIL = XY_DONE  # swing progress; later the swing foot comes down vertically (gait.XY_DONE)
+CATCH_UNTIL = XY_DONE  # swing progress; later the swing foot comes down vertically
 RESTART_DS = 0.6  # s, first double support after a hold while walking
 RESTART_STAGGER = 0.01  # m between the soles along x from which the leading foot steps back first
 
@@ -307,10 +307,8 @@ class RobonionController:
         self.plan = GaitPlan(self.params, feet_xy, com[2])
         self.nmpc.reset(np.r_[q_stand, np.zeros(self.model.nq), self.u[: self.nmpc.ns]])
 
-    # gait logic -------------------------------------------------------------------------------------------------
-
     def _gait(self, t, q, qd, modes):
-        """Servo targets (or (targets, QP status, solve time) when the NMPC ran) for plan time t."""
+        """Servo targets, QP status and solve time for plan time t (status and time None when the NMPC did not run)."""
         u = self.u
         self._soles = np.array(self.nmpc.f_sole(q))
         j = self.plan.index(t)

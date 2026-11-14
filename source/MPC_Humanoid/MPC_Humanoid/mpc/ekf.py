@@ -29,10 +29,9 @@ from .model import (
     CONTACT_MODES,
     CONTROLLER_URDF,
     GRAVITY,
-    JOINT_AXES,
     compile_functions,
-    rot_axis,
     rotation_from_xyzw,
+    symbolic_fk,
     wrap_angle,
     yaw_of,
 )
@@ -111,21 +110,13 @@ class LegKinematicsEkf:
         m, n = self.model, len(act_names)
         q_act, qd_act, pts = ca.SX.sym("q_act", n), ca.SX.sym("qd_act", n), ca.SX.sym("points", 6)
 
-        R, p = {1: ca.DM.eye(3)}, {1: ca.DM.zeros(3)}  # base frame
-        for j in range(2, m.njoints):
-            name, joint = m.names[j], m.joints[j]
+        def joint_angle(name):
             if name in act_names:
-                qj = q_act[act_names.index(name)]
-            else:
-                active, gain = PASSIVE_JOINTS[name]
-                qj = gain * q_act[act_names.index(active)]
-            sn = joint.shortname()
-            axis = (
-                tuple(float(a) for a in joint.extract().axis) if sn == "JointModelRevoluteUnaligned" else JOINT_AXES[sn]
-            )
-            P, par = m.jointPlacements[j], m.parents[j]
-            p[j] = p[par] + R[par] @ ca.DM(P.translation)
-            R[j] = R[par] @ ca.DM(P.rotation) @ rot_axis(axis, qj)
+                return q_act[act_names.index(name)]
+            active, gain = PASSIVE_JOINTS[name]
+            return gain * q_act[act_names.index(active)]
+
+        R, p = symbolic_fk(m, joint_angle, ca.DM.eye(3), ca.DM.zeros(3))  # base frame
 
         def frame(fid):
             f = m.frames[fid]

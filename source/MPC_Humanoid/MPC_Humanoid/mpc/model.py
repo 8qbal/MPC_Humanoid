@@ -27,6 +27,7 @@ import hashlib
 import math
 import os
 import subprocess
+from collections.abc import Callable
 
 import casadi as ca
 import numpy as np
@@ -86,6 +87,22 @@ def rot_axis(axis, angle):
         ca.horzcat(y * x * C + z * s, c + y * y * C, y * z * C - x * s),
         ca.horzcat(z * x * C - y * s, z * y * C + x * s, c + z * z * C),
     )
+
+
+def joint_axis(joint) -> tuple[float, float, float]:
+    sn = joint.shortname()
+    return tuple(float(a) for a in joint.extract().axis) if sn == "JointModelRevoluteUnaligned" else JOINT_AXES[sn]
+
+
+def symbolic_fk(m: pin.Model, joint_angle: Callable[[str], ca.SX | float], R_base, p_base) -> tuple[dict, dict]:
+    R, p = {1: R_base}, {1: p_base}
+    for j in range(2, m.njoints):
+        P, par = m.jointPlacements[j], m.parents[j]
+        axis = joint_axis(m.joints[j])
+        qj = joint_angle(m.names[j])
+        p[j] = p[par] + R[par] @ ca.DM(P.translation)
+        R[j] = R[par] @ ca.DM(P.rotation) @ rot_axis(axis, qj)
+    return R, p
 
 
 def wrap_angle(a: float) -> float:
@@ -177,18 +194,12 @@ class RigidContactModel:
         Rb = rot_axis((0, 1, 0), q[4]) @ rot_axis((1, 0, 0), q[3])
         if yaw:
             Rb = rot_axis((0, 0, 1), q[5]) @ Rb
-        R, p = {1: Rb}, {1: q[:3]}
-        for j in range(2, m.njoints):
-            P, par, n = m.jointPlacements[j], m.parents[j], m.names[j]
-            sn = m.joints[j].shortname()
-            axis = (
-                tuple(float(a) for a in m.joints[j].extract().axis)
-                if sn == "JointModelRevoluteUnaligned"
-                else JOINT_AXES[sn]
-            )
-            qj = jmap[n][1] * q[jmap[n][0]] if n in jmap else float(qn[m.joints[j].idx_q])
-            p[j] = p[par] + R[par] @ ca.DM(P.translation)
-            R[j] = R[par] @ ca.DM(P.rotation) @ rot_axis(axis, qj)
+        R, p = symbolic_fk(
+            m,
+            lambda n: jmap[n][1] * q[jmap[n][0]] if n in jmap else float(qn[m.joints[m.getJointId(n)].idx_q]),
+            Rb,
+            q[:3],
+        )
 
         self.mass = sum(inertia.mass for inertia in m.inertias)
         com = sum(m.inertias[j].mass * (p[j] + R[j] @ ca.DM(m.inertias[j].lever)) for j in range(1, m.njoints))

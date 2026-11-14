@@ -98,7 +98,7 @@ class FootholdAdapter:
         self._learn_offsets(t, q, qd, plan, soles)
 
     def _alip(self, t, q, qd, plan, soles, lift_xy):
-        """Foothold of the swinging foot: nominal plus the ALIP feedback (alip.py) about the learned orbit. The last
+        """Foothold of the swinging foot: nominal plus the ALIP feedback about the learned orbit. The last
         step too: without it the CoM ran 30% faster than the plan sideways into the stop and fell (0.1 m/s)."""
         ph = plan.phase(t)
         k = ph.step

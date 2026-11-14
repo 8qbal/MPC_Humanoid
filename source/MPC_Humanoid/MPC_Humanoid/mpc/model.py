@@ -24,6 +24,7 @@ form, lambda(q, qd, u).
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import subprocess
 
@@ -31,7 +32,7 @@ import casadi as ca
 import numpy as np
 import pinocchio as pin
 
-from MPC_Humanoid.robots.robonion_params import PASSIVE_COUPLING, drive_of
+from MPC_Humanoid.robots.robonion_params import PASSIVE_JOINTS, drive_of
 
 CONTROLLER_URDF = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "../../../../assets/robonionv2_controller.urdf")
@@ -87,23 +88,17 @@ def rot_axis(axis, angle):
     )
 
 
-def landing_mode(roll: float, pitch: float, tilt_on: float) -> str:
-    """Mode of a foot that touches down with the given sole tilt: level -> flat, else the lower edge."""
-    if max(abs(roll), abs(pitch)) < tilt_on:
-        return "flat"
-    if abs(roll) >= abs(pitch):
-        return "left_edge" if roll < 0 else "right_edge"
-    return "toe" if pitch > 0 else "heel"
+def wrap_angle(a: float) -> float:
+    return float((a + math.pi) % (2 * math.pi) - math.pi)
 
 
-def leaves_edge(mode: str, roll: float, pitch: float) -> bool:
-    """True once a foot rolling on an edge is level again (its tilt crossed zero)."""
-    return (
-        (mode == "toe" and pitch <= 0)
-        or (mode == "heel" and pitch >= 0)
-        or (mode == "left_edge" and roll >= 0)
-        or (mode == "right_edge" and roll <= 0)
-    )
+def yaw_of(R: np.ndarray) -> float:
+    return math.atan2(R[1, 0], R[0, 0])
+
+
+def rotation_from_xyzw(quat) -> np.ndarray:
+    x, y, z, w = (float(c) for c in quat / np.linalg.norm(quat))
+    return pin.Quaternion(w, x, y, z).matrix()
 
 
 def compile_functions(functions: list[ca.Function], prefix: str, build: bool = False) -> dict[str, ca.Function]:
@@ -164,16 +159,12 @@ class RigidContactModel:
         qn = pin.neutral(m)
         for n, v in zip(act_names, q0_act):
             qn[m.joints[m.getJointId(n)].idx_q] = v
-        for side in ("left", "right"):
-            for passive, (a, g) in PASSIVE_COUPLING.items():
-                qn[m.joints[m.getJointId(f"{side}_{passive}")].idx_q] = (
-                    g * qn[m.joints[m.getJointId(f"{side}_{a}")].idx_q]
-                )
+        for passive, (a, g) in PASSIVE_JOINTS.items():
+            qn[m.joints[m.getJointId(passive)].idx_q] = g * qn[m.joints[m.getJointId(a)].idx_q]
 
         jmap = {n: (nb + i, 1.0) for i, n in enumerate(joints)}
-        for side in ("left", "right"):
-            for passive, (a, g) in PASSIVE_COUPLING.items():
-                jmap[f"{side}_{passive}"] = (jmap[f"{side}_{a}"][0], g)
+        for passive, (a, g) in PASSIVE_JOINTS.items():
+            jmap[passive] = (jmap[a][0], g)
 
         q = ca.SX.sym("q", nq)
         qd = ca.SX.sym("qd", nq)

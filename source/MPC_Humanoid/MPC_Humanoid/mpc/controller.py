@@ -39,8 +39,8 @@ import pinocchio as pin
 from . import alip
 from .ekf import LegKinematicsEkf, roll_pitch
 from .estimator import AhrsGyro, ContactModeMonitor, ContactProjectionEstimator
-from .gait import GaitParams, GaitPlan, swing_xy
-from .model import EDGE_MODES, GRAVITY, RigidContactModel
+from .gait import XY_DONE, GaitParams, GaitPlan, swing_xy
+from .model import EDGE_MODES, GRAVITY, RigidContactModel, wrap_angle, yaw_of
 from .nmpc import RobonionNMPC
 
 CROUCH = 0.2  # rad on front thigh and ankle pitch (negative, the LEG_CROUCH convention of robots/robonion_params.py)
@@ -71,14 +71,14 @@ CALM_DCM, CALM_SPEED, CALM_TIME = 0.01, 0.03, 0.2
 # NMPC at 100 Hz under the 200 Hz estimation and gait logic, so the edge and touchdown tuning stays at 5 ms
 # (docs/stage3.md, decision of 2026-10-07)
 NMPC_EVERY = 2
+CATCH_UNTIL = XY_DONE  # swing progress; later the swing foot comes down vertically (gait.XY_DONE)
+RESTART_DS = 0.6  # s, first double support after a hold while walking
+RESTART_STAGGER = 0.01  # m between the soles along x from which the leading foot steps back first
 # Walking: the ALIP foothold of a step is set once, at swing progress ALIP_AT. The offset of du is learned at
 # ALIP_RATE per step, ALIP_GAIN and ALIP_MAX [m] apply to what is left. At 0.1 m/s in Isaac du at progress 0.5 stayed
 # within +-5 mm of its offset from step to step: lateral +-31-37 mm per swing foot; sagittal ALIP_V_GAIN x the plan's
 # CoM velocity, 1.5-1.6 s at 0.05 and 0.1 m/s through the speed ramps (a constant offset lagged over the ramp, and a
 # 33 mm longer step put the stance sole on its toe). Learned only while the plan moves faster than ALIP_V_MIN [m/s].
-CATCH_UNTIL = 0.85  # swing progress; later the swing foot comes down vertically (gait.XY_DONE)
-RESTART_DS = 0.6  # s, first double support after a hold while walking
-RESTART_STAGGER = 0.01  # m between the soles along x from which the leading foot steps back first
 ALIP_AT, ALIP_RATE, ALIP_GAIN, ALIP_MAX, ALIP_V_MIN = 0.5, 0.7, 0.5, 0.05, 0.01
 # The first two steps start from standing (lateral du -21 mm against -33 mm later): not learned
 ALIP_LEARN_FROM = 2
@@ -87,10 +87,6 @@ ALIP_LEARN_FROM = 2
 # 30-50 mm before 0.3 (0.05 and 0.1 m/s, docs/stage3.md). A du further than ALIP_OUTLIER [m] from its offset (a push)
 # is not learned.
 ALIP_BINS, ALIP_OUTLIER = (0.4, 0.5, 0.6, 0.7, 0.8, 0.9), 0.03
-
-
-def _wrap(a: float) -> float:
-    return (a + math.pi) % (2 * math.pi) - math.pi
 
 
 class State(Enum):
@@ -247,7 +243,7 @@ class RobonionController:
             )
         # the monitor keeps the AHRS tilt its thresholds were tuned on; the projection starts from the EKF tilt
         R_base = self._ekf_base[2]
-        yaw = q_meas[5] = _wrap(math.atan2(R_base[1, 0], R_base[0, 0]) - self._yaw0)
+        yaw = q_meas[5] = wrap_angle(yaw_of(R_base) - self._yaw0)
         meas = (joints, *roll_pitch(R_base), joints_d, roll_d, pitch_d, yaw, yaw_d)
         if any(changed):
             self._cfg = self.model.contact_config(*modes)
@@ -296,7 +292,7 @@ class RobonionController:
         """EKF world -> model world: the model's yaw 0 is the current heading, its origin is set by the standing
         pose."""
         pos, _, R_base = self._ekf_base
-        yaw = self._yaw0 = math.atan2(R_base[1, 0], R_base[0, 0])
+        yaw = self._yaw0 = yaw_of(R_base)
         c, s = math.cos(yaw), math.sin(yaw)
         Rz = np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]])
         self._ekf_frame = (Rz, q_stand[:3] - Rz @ pos)
@@ -312,7 +308,7 @@ class RobonionController:
         x, y, z, w = np.asarray(imu_quat_xyzw, dtype=float) / np.linalg.norm(imu_quat_xyzw)
         R_ib = self.ekf.R.T @ self._ekf_base[2]
         R_base = pin.Quaternion(w, x, y, z).matrix() @ R_ib
-        yaw = math.atan2(R_base[1, 0], R_base[0, 0])
+        yaw = yaw_of(R_base)
         R_base = pin.rpy.rpyToMatrix(roll - self._bias[0], pitch - self._bias[1], yaw)
         self._ekf_base = self.ekf.reinit(q_act, qd_act, R_base @ R_ib.T)
         self._align_ekf(q_stand)

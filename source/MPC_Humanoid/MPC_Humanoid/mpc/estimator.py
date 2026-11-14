@@ -20,15 +20,15 @@ import casadi as ca
 import numpy as np
 import pinocchio as pin
 
+from MPC_Humanoid.robots.robonion_params import PASSIVE_JOINTS
+
 from .model import (
     CONTROLLER_URDF,
     JOINT_AXES,
-    PASSIVE_COUPLING,
     RigidContactModel,
     compile_functions,
-    landing_mode,
-    leaves_edge,
     rot_axis,
+    rotation_from_xyzw,
 )
 
 
@@ -48,10 +48,9 @@ class AhrsGyro:
         self._act_idx_q = np.array([j.idx_q for j in act])
         self._act_idx_v = np.array([j.idx_v for j in act])
         self._passive = []  # (idx_q, idx_v, index into the actuated vector, gain)
-        for side in ("left", "right"):
-            for passive, (active, gain) in PASSIVE_COUPLING.items():
-                j = self.model.joints[self.model.getJointId(f"{side}_{passive}")]
-                self._passive.append((j.idx_q, j.idx_v, act_names.index(f"{side}_{active}"), gain))
+        for passive, (active, gain) in PASSIVE_JOINTS.items():
+            j = self.model.joints[self.model.getJointId(passive)]
+            self._passive.append((j.idx_q, j.idx_v, act_names.index(active), gain))
 
         self._imu = self.model.getFrameId("imu_link")
         order = sorted(act_names)
@@ -68,9 +67,8 @@ class AhrsGyro:
             if name in act_names:
                 qj = q_act[act_names.index(name)]
             else:
-                side, rest = name.split("_", 1)
-                active, gain = PASSIVE_COUPLING[rest]
-                qj = gain * q_act[act_names.index(f"{side}_{active}")]
+                active, gain = PASSIVE_JOINTS[name]
+                qj = gain * q_act[act_names.index(active)]
             R = ca.DM(m.jointPlacements[j].rotation) @ rot_axis(JOINT_AXES[m.joints[j].shortname()], qj) @ R
             j = m.parents[j]
 
@@ -112,8 +110,7 @@ class AhrsGyro:
 
         pin.framesForwardKinematics(self.model, self.data, self._configuration(q_act))
         R_base_imu = self.data.oMf[self._imu].rotation
-        x, y, z, w = (float(v) for v in imu_quat_xyzw / np.linalg.norm(imu_quat_xyzw))
-        R = pin.Quaternion(w, x, y, z).matrix() @ R_base_imu.T
+        R = rotation_from_xyzw(imu_quat_xyzw) @ R_base_imu.T
         R = pin.utils.rotate("z", -math.atan2(R[1, 0], R[0, 0])) @ R
         roll, pitch = math.atan2(R[2, 1], R[2, 2]), -math.asin(float(np.clip(R[2, 0], -1.0, 1.0)))
 
@@ -128,6 +125,25 @@ class AhrsGyro:
         A = np.c_[[math.cos(pitch), 0.0, -math.sin(pitch)], [0.0, 1.0, 0.0]]
         roll_d, pitch_d = np.linalg.lstsq(A, w_world, rcond=None)[0]
         return roll, pitch, float(roll_d), float(pitch_d), float(w_world[2] + math.sin(pitch) * roll_d)
+
+
+def landing_mode(roll: float, pitch: float, tilt_on: float) -> str:
+    """Mode of a foot that touches down with the given sole tilt: level -> flat, else the lower edge."""
+    if max(abs(roll), abs(pitch)) < tilt_on:
+        return "flat"
+    if abs(roll) >= abs(pitch):
+        return "left_edge" if roll < 0 else "right_edge"
+    return "toe" if pitch > 0 else "heel"
+
+
+def leaves_edge(mode: str, roll: float, pitch: float) -> bool:
+    """True once a foot rolling on an edge is level again (its tilt crossed zero)."""
+    return (
+        (mode == "toe" and pitch <= 0)
+        or (mode == "heel" and pitch >= 0)
+        or (mode == "left_edge" and roll >= 0)
+        or (mode == "right_edge" and roll <= 0)
+    )
 
 
 def _edge(roll: float, pitch: float, on: float) -> str | None:

@@ -23,14 +23,18 @@ import casadi as ca
 import numpy as np
 import pinocchio as pin
 
+from MPC_Humanoid.robots.robonion_params import PASSIVE_JOINTS
+
 from .model import (
     CONTACT_MODES,
     CONTROLLER_URDF,
     GRAVITY,
     JOINT_AXES,
-    PASSIVE_COUPLING,
     compile_functions,
     rot_axis,
+    rotation_from_xyzw,
+    wrap_angle,
+    yaw_of,
 )
 
 _G = np.array([0.0, 0.0, -GRAVITY])
@@ -38,17 +42,9 @@ _R, _V, _PHI, _P, _BF, _BW = 0, 3, 6, 9, 15, 18
 _N = 21
 
 
-def _yaw(R: np.ndarray) -> float:
-    return float(np.arctan2(R[1, 0], R[0, 0]))
-
-
 def roll_pitch(R: np.ndarray) -> np.ndarray:
     """Roll and pitch of R = Rz(yaw) Ry(pitch) Rx(roll), the AhrsGyro convention; independent of yaw."""
     return np.array([np.arctan2(R[2, 1], R[2, 2]), -np.arcsin(np.clip(R[2, 0], -1.0, 1.0))])
-
-
-def _wrap(a: float) -> float:
-    return float((a + np.pi) % (2 * np.pi) - np.pi)
 
 
 def _skew(a: np.ndarray) -> np.ndarray:
@@ -93,10 +89,9 @@ class LegKinematicsEkf:
 
         self._idx_q = np.array([self.model.joints[self.model.getJointId(n)].idx_q for n in self.act_names])
         self._passive = []  # (idx_q, index into the actuated vector, gain)
-        for side in ("left", "right"):
-            for passive, (active, gain) in PASSIVE_COUPLING.items():
-                j = self.model.joints[self.model.getJointId(f"{side}_{passive}")]
-                self._passive.append((j.idx_q, self.act_names.index(f"{side}_{active}"), gain))
+        for passive, (active, gain) in PASSIVE_JOINTS.items():
+            j = self.model.joints[self.model.getJointId(passive)]
+            self._passive.append((j.idx_q, self.act_names.index(active), gain))
         self._imu = self.model.getFrameId("imu_link")
         self._feet = [self.model.getFrameId(f"{side}_foot_roll_link") for side in ("left", "right")]
 
@@ -122,9 +117,8 @@ class LegKinematicsEkf:
             if name in act_names:
                 qj = q_act[act_names.index(name)]
             else:
-                side, rest = name.split("_", 1)
-                active, gain = PASSIVE_COUPLING[rest]
-                qj = gain * q_act[act_names.index(f"{side}_{active}")]
+                active, gain = PASSIVE_JOINTS[name]
+                qj = gain * q_act[act_names.index(active)]
             sn = joint.shortname()
             axis = (
                 tuple(float(a) for a in joint.extract().axis) if sn == "JointModelRevoluteUnaligned" else JOINT_AXES[sn]
@@ -288,16 +282,16 @@ class LegKinematicsEkf:
             H[rows, _P + 3 * i : _P + 3 * i + 3] = self._R_lin.T
             Rk[rows, rows] = S[i]
         k = 3 * len(feet)
-        y[k] = _wrap(_yaw(R_ahrs) - _yaw(self.R))
+        y[k] = wrap_angle(yaw_of(R_ahrs) - yaw_of(self.R))
         eps = 1e-6
         H[k, _PHI : _PHI + 3] = [
-            _wrap(_yaw(pin.exp3(eps * e) @ self._R_lin) - _yaw(self._R_lin)) / eps for e in np.eye(3)
+            wrap_angle(yaw_of(pin.exp3(eps * e) @ self._R_lin) - yaw_of(self._R_lin)) / eps for e in np.eye(3)
         ]
         Rk[k, k] = self.Ryaw
         if tilt is not None:
             rows = slice(k + 1, k + 3)
             rp = roll_pitch(self._R_lin @ R_ib)
-            y[rows] = [_wrap(a) for a in np.asarray(tilt) - roll_pitch(self.R @ R_ib)]
+            y[rows] = [wrap_angle(a) for a in np.asarray(tilt) - roll_pitch(self.R @ R_ib)]
             H[rows, _PHI : _PHI + 3] = (
                 np.array([roll_pitch(pin.exp3(eps * e) @ self._R_lin @ R_ib) - rp for e in np.eye(3)]).T / eps
             )
@@ -335,8 +329,7 @@ class LegKinematicsEkf:
         s, J, R_ib, p_ib, p_ib_d = self._kin(q_act, qd_act, points)
         contact = [m != "air" for m in modes]
 
-        x, y, z, w = (float(c) for c in imu_quat_xyzw / np.linalg.norm(imu_quat_xyzw))
-        R_ahrs = pin.Quaternion(w, x, y, z).matrix()
+        R_ahrs = rotation_from_xyzw(imu_quat_xyzw)
         if self.r is None:
             self.modes = list(modes)
             self._init(s, R_ahrs, contact)

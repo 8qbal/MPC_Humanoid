@@ -48,6 +48,8 @@ args = parser.parse_args()
 app_launcher = AppLauncher(args)
 simulation_app = app_launcher.app
 
+import dataclasses
+import json
 import math
 import time
 
@@ -269,7 +271,7 @@ def main() -> None:
             act_names=np.array(act_names),
             q_default_act=q_default_act,
             step_dt=env.step_dt,
-            params=np.array([params.t_ss, params.t_ds, params.clearance, params.n_steps]),
+            gait=json.dumps(dataclasses.asdict(params)),
             locked=np.array([args.no_arms, args.no_hip_yaw]),
             **{k: np.array(v) for k, v in record.items()},
         )

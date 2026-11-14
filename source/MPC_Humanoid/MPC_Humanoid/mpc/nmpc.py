@@ -313,7 +313,6 @@ class RobonionNMPC:
         ocp.code_export_directory = os.path.join(BUILD_DIR, name)
         json_file = os.path.join(ocp.code_export_directory, f"{name}.json")
         lib_file = os.path.join(ocp.code_export_directory, f"libacados_ocp_solver_{name}.so")
-        # the contact algebra in the CasADi VM took ~2 ms per tick; compiled it is a small fraction of that
         so_file = os.path.join(ocp.code_export_directory, "alg.so")
 
         if build:
@@ -332,6 +331,7 @@ class RobonionNMPC:
             )
 
         self.ocp = ocp
+        # the contact algebra in the CasADi VM took ~2 ms per tick; compiled it is a small fraction of that
         self.f_alg = ca.external("alg_all", so_file)
         # evaluated in place on numpy arrays: converting the ~32k outputs from a DM took ~1.3 ms
         self._alg_buf, self._alg_eval = self.f_alg.buffer()

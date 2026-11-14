@@ -89,6 +89,10 @@ ALIP_LEARN_FROM = 2
 ALIP_BINS, ALIP_OUTLIER = (0.4, 0.5, 0.6, 0.7, 0.8, 0.9), 0.03
 
 
+def _blend(old: float | None, new: float) -> float:
+    return new if old is None else old + ALIP_RATE * (new - old)
+
+
 class State(Enum):
     """
     STEP     NMPC along the gait plan.
@@ -185,6 +189,8 @@ class RobonionController:
 
         self._ctrl_modes = ["flat", "flat"]
         self._lift_xy = self._u_lift = None
+        self._home = self._mid = self._com0 = None
+        self._walking = False
         self._lift_step = [None, None]
         self._soles = None
         self._alip_ref = None  # (step, plan before its ALIP foothold)
@@ -259,10 +265,7 @@ class RobonionController:
             q, qd = self._estimate(meas)
 
         tp = self.t - GAIT_START
-        solve_time = qp_status = None
-        u = self._gait(tp, q, qd, list(modes))
-        if isinstance(u, tuple):
-            u, qp_status, solve_time = u
+        u, qp_status, solve_time = self._gait(tp, q, qd, list(modes))
 
         self.u = u
         self.q_des[self.ind] = self.u
@@ -366,11 +369,11 @@ class RobonionController:
         self._alip_held |= self.state != State.STEP
 
         if self.state == State.RESET:
-            return u + np.clip(self.nmpc.u_nom - u, -RESET_RATE * self.dt, RESET_RATE * self.dt)
+            return u + np.clip(self.nmpc.u_nom - u, -RESET_RATE * self.dt, RESET_RATE * self.dt), None, None
         if self.state == State.HOLD:
-            return u
+            return u, None, None
         if self.state == State.CATCH:
-            return self._catch(t, now)
+            return self._catch(t, now), None, None
         return self._run_nmpc(t, q, qd, now)
 
     def _restart(self, t):
@@ -475,9 +478,9 @@ class RobonionController:
             fb[1] = np.clip(ALIP_GAIN * (du[1] - offset), -ALIP_MAX, ALIP_MAX)
             if off[2] is not None:
                 fb[0] = np.clip(ALIP_GAIN * (du[0] - off[2] * v), -ALIP_MAX, ALIP_MAX)
-            off[i] = offset + ALIP_RATE * (du[1] - offset)
+            off[i] = _blend(offset, du[1])
             if abs(v) > ALIP_V_MIN:
-                off[2] = du[0] / v if off[2] is None else off[2] + ALIP_RATE * (du[0] / v - off[2])
+                off[2] = _blend(off[2], du[0] / v)
         self._move_foothold(t, ph, plan, fb)
 
     def _learn_offsets(self, t, q, qd):
@@ -497,9 +500,9 @@ class RobonionController:
         du, v = self._alip_du(t, q, qd, ref, ph)
         off, i = self._alip_table[due[0]], ph.swing
         if off[i] is None or abs(du[1] - off[i]) < ALIP_OUTLIER:
-            off[i] = du[1] if off[i] is None else off[i] + ALIP_RATE * (du[1] - off[i])
+            off[i] = _blend(off[i], du[1])
         if abs(v) > ALIP_V_MIN and (off[2] is None or abs(du[0] - off[2] * v) < ALIP_OUTLIER):
-            off[2] = du[0] / v if off[2] is None else off[2] + ALIP_RATE * (du[0] / v - off[2])
+            off[2] = _blend(off[2], du[0] / v)
 
     def _alip_du(self, t, q, qd, plan, ph):
         """ALIP step change du about the reference of plan, and the plan's sagittal CoM velocity."""
@@ -560,7 +563,7 @@ class RobonionController:
                 # linearise for the next NMPC tick now that this tick's targets are known
                 self.nmpc.prepare(q, qd, self._nodes(t + self.dt, now))
                 self._prepared = (now, True)
-            return self.u + self._v * self.dt
+            return self.u + self._v * self.dt, None, None
 
         deferred, self._deferred = self._deferred, False
         if self._prepared != (now, True) and not deferred:
@@ -570,7 +573,7 @@ class RobonionController:
             self._prepared = (now, True)
             self._since_nmpc = NMPC_EVERY - 1
             self._deferred = True
-            return self.u + self._v * self.dt
+            return self.u + self._v * self.dt, None, None
 
         # after a deferral the feedback runs even if the modes changed again (contact flicker): deferring again
         # left the targets open loop for up to 25 ticks offline, a full solve instead went over the tick

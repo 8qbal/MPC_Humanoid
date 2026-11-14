@@ -408,12 +408,23 @@ class RobonionNMPC:
         )
         self.solver.set_flat("p", P.ravel())
 
-    def _feedback(self, q, qd, u_prev, dt, phase):
+    def prepare(self, q, qd, plan):
+        """RTI preparation for the next tick: linearisation with the next tick's plan around the current iterate. plan:
+        N + 1 dicts with keys modes, cref, dcm, comd, sole (3 x 2 sole-centre targets, used for feet in the air) and
+        optionally yaw (pelvis yaw, default 0)."""
+        self._set_params(q, qd, plan)
+        self.solver.options_set("rti_phase", 1)
+        self.solver.solve()
+
+    def feedback(self, q, qd, u_prev, dt):
+        """RTI feedback on a prepared linearisation: only the QP with the new initial state. Returns the servo targets
+        for the next tick, their rate for the ticks until the next NMPC run (0 for the arm targets), the QP status and
+        the solver time [s]."""
         ns = self.ns
         x0 = np.r_[q, qd, u_prev[:ns]]
         self.solver.set(0, "lbx", x0)
         self.solver.set(0, "ubx", x0)
-        self.solver.options_set("rti_phase", phase)
+        self.solver.options_set("rti_phase", 2)
         status = self.solver.solve()
         self.X = self.solver.get_flat("x").reshape(self.N + 1, self.nx)
         c = self.solver.get(0, "u")
@@ -426,21 +437,3 @@ class RobonionNMPC:
             self.reset(x0)
             return u_prev, v * 0.0, status, time_tot
         return np.r_[u_prev[:ns] + c[:ns] * dt, c[ns:]], v, status, time_tot
-
-    def solve(self, q, qd, u_prev, plan, dt):
-        """One full SQP-RTI iteration from (q, qd) and the current servo targets u_prev. plan: N + 1 dicts with
-        keys modes, cref, dcm, comd, sole (3 x 2 sole-centre targets, used for feet in the air) and optionally yaw
-        (pelvis yaw, default 0). Returns the servo targets for the next tick, their rate for the ticks until the
-        next NMPC run (0 for the arm targets), the QP status and the solver time [s]."""
-        self._set_params(q, qd, plan)
-        return self._feedback(q, qd, u_prev, dt, 0)
-
-    def prepare(self, q, qd, plan):
-        """RTI preparation for the next tick: linearisation with the next tick's plan around the current iterate."""
-        self._set_params(q, qd, plan)
-        self.solver.options_set("rti_phase", 1)
-        self.solver.solve()
-
-    def feedback(self, q, qd, u_prev, dt):
-        """RTI feedback on a prepared linearisation: only the QP with the new initial state."""
-        return self._feedback(q, qd, u_prev, dt, 2)

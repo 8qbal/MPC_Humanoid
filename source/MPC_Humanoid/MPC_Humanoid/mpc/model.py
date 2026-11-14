@@ -150,7 +150,6 @@ class RigidContactModel:
         act_names: list[str],
         q0_act: np.ndarray,
         alpha: float = 20.0,
-        compiled: bool = False,
         build: bool = False,
         yaw: bool = True,
         hip_yaw: bool = True,
@@ -280,9 +279,8 @@ class RigidContactModel:
         ]
 
         self.raw_sx = {f.name(): f for f in functions}
-        if compiled:
-            functions = [f for f in functions if f.name() != "qdd"]  # qdd is only used symbolically / offline
-            functions = list(compile_functions(functions, "robonion_model", build).values()) + [self.raw_sx["qdd"]]
+        functions = [f for f in functions if f.name() != "qdd"]  # qdd is only used symbolically / offline
+        functions = list(compile_functions(functions, "robonion_model", build).values()) + [self.raw_sx["qdd"]]
         for f in functions:
             setattr(self, f"f_{f.name()}", f)
 

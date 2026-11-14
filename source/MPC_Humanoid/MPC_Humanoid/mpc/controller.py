@@ -156,16 +156,16 @@ class RobonionController:
         self.dt = dt
         self.params = params or GaitParams()
 
-        self.model = RigidContactModel(self.act_names, self.q_crouch, compiled=True, build=build)
+        self.model = RigidContactModel(self.act_names, self.q_crouch, build=build)
         self.ind = [self.act_names.index(n) for n in self.model.joints]
-        self.ahrs = AhrsGyro(self.act_names, compiled=True, build=build)
+        self.ahrs = AhrsGyro(self.act_names, build=build)
         self.monitor = ContactModeMonitor(
             self.model, lead=MONITOR_LEAD, rate_ticks=MONITOR_TICKS, settle_ticks=MONITOR_SETTLE
         )
-        self.estimator = ContactProjectionEstimator(self.model, compiled=True, build=build)
+        self.estimator = ContactProjectionEstimator(self.model, build=build)
         self.nmpc = RobonionNMPC(self.model, build=build)
         self.nmpc.lock(arms=not arms, hip_yaw=not hip_yaw)
-        self.ekf = LegKinematicsEkf(self.act_names, compiled=True, build=build)
+        self.ekf = LegKinematicsEkf(self.act_names, build=build)
 
         self.reset()
 

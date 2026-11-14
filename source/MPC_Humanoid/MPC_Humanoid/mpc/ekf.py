@@ -79,18 +79,11 @@ class LegKinematicsEkf:
         yaw_std: float = np.radians(1.0),
         tilt_std: float = np.radians(0.02),
         estimate_bias: bool = False,
-        compiled: bool = False,
         build: bool = False,
     ):
         self.act_names = list(act_names)
         self.model = pin.buildModelFromUrdf(CONTROLLER_URDF, pin.JointModelFreeFlyer())
-        self.data = self.model.createData()
 
-        self._idx_q = np.array([self.model.joints[self.model.getJointId(n)].idx_q for n in self.act_names])
-        self._passive = []  # (idx_q, index into the actuated vector, gain)
-        for passive, (active, gain) in PASSIVE_JOINTS.items():
-            j = self.model.joints[self.model.getJointId(passive)]
-            self._passive.append((j.idx_q, self.act_names.index(active), gain))
         self._imu = self.model.getFrameId("imu_link")
         self._feet = [self.model.getFrameId(f"{side}_foot_roll_link") for side in ("left", "right")]
 
@@ -103,7 +96,7 @@ class LegKinematicsEkf:
         self.estimate_bias = estimate_bias
         order = sorted(self.act_names)
         self._perm = np.array([self.act_names.index(n) for n in order])
-        self._f = self._compile(order, build) if compiled else None
+        self._f = self._compile(order, build)
         self.reset()
 
     def _compile(self, act_names: list[str], build: bool) -> ca.Function:
@@ -147,41 +140,17 @@ class LegKinematicsEkf:
         self._r_lin = self._v_lin = self._R_lin = None  # first-estimate linearization point (a priori state)
         self._p_lin = np.zeros((2, 3))
 
-    def _kinematics(self, q_act: np.ndarray, points: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """
-        Contact points in the IMU frame (2 x 3) and the base pose in the IMU frame (R_ib, p_ib).
-        """
-        q = pin.neutral(self.model)
-        q[self._idx_q] = q_act
-        for idx_q, src, gain in self._passive:
-            q[idx_q] = gain * q_act[src]
-        pin.framesForwardKinematics(self.model, self.data, q)
-        imu = self.data.oMf[self._imu]
-        s = np.array([imu.actInv(self.data.oMf[f].act(c)) for f, c in zip(self._feet, points)])
-        return s, imu.rotation.T, -imu.rotation.T @ imu.translation
-
     def _kin(self, q_act: np.ndarray, qd_act: np.ndarray, points: list[np.ndarray]):
         """
         Contact points in the IMU frame (2 x 3), their Jacobian in the joints (2 x 3 x n), the base pose in the
         IMU frame (R_ib, p_ib) and the rate of p_ib (the base moves relative to the IMU through torso pitch).
         """
-        if self._f is not None:
-            s, Js, R_ib, p_ib, p_ib_d = (
-                np.array(o) for o in self._f(q_act[self._perm], qd_act[self._perm], np.r_[points[0], points[1]])
-            )
-            J = np.empty((6, len(q_act)))
-            J[:, self._perm] = Js
-            return s.reshape(2, 3), J.reshape(2, 3, -1), R_ib, p_ib.ravel(), p_ib_d.ravel()
-
-        eps = 1e-6
-        s, R_ib, p_ib = self._kinematics(q_act, points)
-        J = np.zeros((2, 3, len(q_act)))
-        for k in range(len(q_act)):
-            dq = q_act.copy()
-            dq[k] += eps
-            J[:, :, k] = (self._kinematics(dq, points)[0] - s) / eps
-        p_ib_d = (self._kinematics(q_act + eps * qd_act, points)[2] - p_ib) / eps
-        return s, J, R_ib, p_ib, p_ib_d
+        s, Js, R_ib, p_ib, p_ib_d = (
+            np.array(o) for o in self._f(q_act[self._perm], qd_act[self._perm], np.r_[points[0], points[1]])
+        )
+        J = np.empty((6, len(q_act)))
+        J[:, self._perm] = Js
+        return s.reshape(2, 3), J.reshape(2, 3, -1), R_ib, p_ib.ravel(), p_ib_d.ravel()
 
     def _kinematics_cov(self, J: np.ndarray) -> np.ndarray:
         """

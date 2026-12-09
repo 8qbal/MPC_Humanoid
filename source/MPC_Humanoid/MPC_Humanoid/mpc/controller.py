@@ -402,14 +402,18 @@ class RobonionController:
             self._hold(t)
             return
 
+        held_for = None if self._hold_since is None else t - self._hold_since
         self._hold_since = None
         if self.state in HELD:
             self.nmpc.reset(np.r_[q, qd, self.u[: self.nmpc.ns]])
             self._v = np.zeros_like(self._v)
             self._prepared = None
-            self.state = State.STEP if air else State.RECOVER
+            # a hold over before the plan paused (a wobble at weight transfer) resumes it: a restart would ramp the
+            # speed up from zero again
+            brief = held_for is not None and held_for < PAUSE_AFTER
+            self.state = State.STEP if air or brief else State.RECOVER
             self._calm = 0.0
-            if self._walking and not air:
+            if self._walking and not air and not brief:
                 self._restart(t)
 
         if self.state == State.RECOVER:

@@ -32,6 +32,8 @@ parser.add_argument("--t_ds", type=float, default=0.20, help="[s] double support
 parser.add_argument("--vx", type=float, default=0.0, help="[m/s] forward walking speed (0: stepping in place)")
 parser.add_argument("--vy", type=float, default=0.0, help="[m/s] sideways walking speed (+ left, - right)")
 parser.add_argument("--ramp_steps", type=int, default=2, help="steps to reach --vx and to stop")
+parser.add_argument("--swing_profile", choices=("minjerk", "trapezoid"), default="minjerk", help="swing-foot xy speed profile")
+parser.add_argument("--swing_accel", type=float, default=0.2, help="trapezoid ramp length, fraction of the swing path")
 parser.add_argument("--push", default=None, help="axis and impulse [N*s], e.g. x+1.75 or y-1.0")
 parser.add_argument("--push_at", default="mid_ss", choices=("mid_ss", "ds"))
 parser.add_argument("--push_duration", type=float, default=0.05, help="[s]")
@@ -158,6 +160,8 @@ def main(
         vy=args.vy,
         first_swing=0 if args.vy > 0 else 1,
         ramp_steps=args.ramp_steps,
+        swing_profile=args.swing_profile,
+        swing_accel=args.swing_accel,
     )
     controller = controller_cls(
         act_names, q_default_act, env.step_dt, params, arms=not args.no_arms, hip_yaw=not args.no_hip_yaw

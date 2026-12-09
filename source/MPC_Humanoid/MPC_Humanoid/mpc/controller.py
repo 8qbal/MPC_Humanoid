@@ -561,7 +561,9 @@ class RobonionController:
                 sole[2, foot] = z
                 if self._walking:
                     lift = self._lift_xy[foot] if now[foot] == "air" else self._soles[:2, foot]
-                    sole[:2, foot] = swing_xy(lift, plan.footholds[plan.phases[j].step], prog)
+                    sole[:2, foot] = swing_xy(
+                        lift, plan.footholds[plan.phases[j].step], prog, self.params.swing_profile, self.params.swing_accel
+                    )
 
             if self.state == State.RECOVER:
                 modes, dcm, comd = ("flat", "flat"), self._mid.copy(), np.zeros(2)

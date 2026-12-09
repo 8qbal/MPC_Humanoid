@@ -36,6 +36,8 @@ class GaitParams:
     vx: float = 0.0  # m/s, commanded forward speed
     vy: float = 0.0  # m/s, commanded sideways speed (+ left)
     ramp_steps: int = 2  # steps to reach vx at the start and to stop at the end
+    swing_profile: str = "minjerk"  # "minjerk" or "trapezoid" (see swing_xy)
+    swing_accel: float = 0.2  # trapezoid ramp length, fraction of the swing path
 
 
 @dataclass
@@ -223,8 +225,24 @@ class GaitPlan:
         return ph.swing, self.p.clearance * 64 * s**3 * (1 - s) ** 3, s
 
 
-def swing_xy(lift: np.ndarray, target: np.ndarray, s: float) -> np.ndarray:
-    """Sole-centre xy of a swing from lift to target at progress s: minimum jerk, there by s = XY_DONE so the sole
-    comes down vertically."""
+def swing_xy(
+    lift: np.ndarray, target: np.ndarray, s: float, profile: str = "minjerk", accel: float = 0.2
+) -> np.ndarray:
+    """Sole-centre xy of a swing from lift to target at progress s, there by s = XY_DONE so the sole comes down
+    vertically. "minjerk": minimum jerk. "trapezoid": speed ramps up and down over the fraction `accel` of the path
+    each, constant between; its peak speed is 1 / (1 - accel) of the mean against 1.875 for minimum jerk, so a
+    servo-speed-limited swing is faster."""
     r = min(max(s / XY_DONE, 0.0), 1.0)
-    return lift + (target - lift) * r**3 * (10 - 15 * r + 6 * r * r)
+    if profile == "minjerk":
+        f = r**3 * (10 - 15 * r + 6 * r * r)
+    elif profile == "trapezoid":
+        v = 1.0 / (1.0 - accel)
+        if r < accel:
+            f = 0.5 * v * r * r / accel
+        elif r <= 1.0 - accel:
+            f = v * (0.5 * accel + r - accel)
+        else:
+            f = 1.0 - 0.5 * v * (1.0 - r) ** 2 / accel
+    else:
+        raise ValueError(f"unknown swing profile {profile!r}")
+    return lift + (target - lift) * f

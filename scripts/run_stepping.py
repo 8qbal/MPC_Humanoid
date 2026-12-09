@@ -42,6 +42,15 @@ parser.add_argument(
 parser.add_argument("--seed", type=int, default=0, help="env seed: the sensor-noise realization (AHRS bias, gyro)")
 parser.add_argument("--no_arms", action="store_true", help="arm targets held at the default pose (same build)")
 parser.add_argument("--no_hip_yaw", action="store_true", help="hip yaw targets held at the default pose (same build)")
+parser.add_argument("--bam_friction_scale", type=float, default=None, help="BAM friction budget scale (ablation; 1.0)")
+parser.add_argument(
+    "--bam_external_torque",
+    default=None,
+    choices=("projected", "motor_only", "gravity"),
+    help="BAM external-torque mode for the load-dependent friction (ablation; projected)",
+)
+parser.add_argument("--servo_perturb", type=float, default=0.0, help="relative shift of the plant's servo parameters")
+parser.add_argument("--perturb_seed", type=int, default=None, help="seed of the servo shift signs (default --seed)")
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
 
@@ -59,6 +68,7 @@ import torch
 from isaaclab.envs import ManagerBasedEnv
 
 from MPC_Humanoid.env import MpcHumanoidRobonionEnvCfg
+from MPC_Humanoid.env.cfg_overrides import apply_bam_overrides, perturb_servos
 from MPC_Humanoid.mpc.controller import RobonionController
 from MPC_Humanoid.mpc.ekf import roll_pitch
 from MPC_Humanoid.mpc.gait import GaitParams
@@ -116,6 +126,13 @@ def main(
     cfg.scene.num_envs = 1
     cfg.seed = args.seed
     cfg.sim.device = args.device
+    apply_bam_overrides(
+        cfg, friction_scale=args.bam_friction_scale, external_torque_mode=args.bam_external_torque
+    )
+    if args.servo_perturb:
+        seed = args.seed if args.perturb_seed is None else args.perturb_seed
+        mult = perturb_servos(cfg, rel=args.servo_perturb, seed=seed)
+        print("servo perturbation (plant only):", {k: round(v, 3) for k, v in mult.items()})
     env = ManagerBasedEnv(cfg)
 
     robot = env.scene["robot"]

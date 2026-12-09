@@ -53,6 +53,8 @@ CALIBRATION_START = 1.5
 GAIT_START = 2.0
 
 # Contact-mode monitor
+MONITOR_TILT = math.radians(0.3)  # was 0.2 deg (tuned on the stiff, frictionless servo): with the BAM servos a pelvis
+# pitch of 0.2 deg at the end of a fast swing flagged a toe edge, and the catch made it worse
 MONITOR_LEAD = 0.015  # s: an edge is flagged when tilt + lead * rate passes the tilt threshold
 MONITOR_TICKS = 3  # same edge on consecutive ticks, so touchdown impacts and wobble are not edges
 MONITOR_SETTLE = 3  # ticks after a touchdown in which the other foot is not released by force
@@ -150,7 +152,11 @@ class RobonionController:
         self.ind = [self.act_names.index(n) for n in self.model.joints]
         self.ahrs = AhrsGyro(self.act_names, build=build)
         self.monitor = ContactModeMonitor(
-            self.model, lead=MONITOR_LEAD, rate_ticks=MONITOR_TICKS, settle_ticks=MONITOR_SETTLE
+            self.model,
+            tilt_on=MONITOR_TILT,
+            lead=MONITOR_LEAD,
+            rate_ticks=MONITOR_TICKS,
+            settle_ticks=MONITOR_SETTLE,
         )
         self.estimator = ContactProjectionEstimator(self.model, build=build)
         self.nmpc = RobonionNMPC(self.model, build=build)

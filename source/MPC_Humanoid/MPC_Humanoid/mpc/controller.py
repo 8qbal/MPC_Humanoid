@@ -39,6 +39,7 @@ from .alip import FootholdAdapter
 from .ekf import LegKinematicsEkf, roll_pitch
 from .estimator import AhrsGyro, ContactModeMonitor, ContactProjectionEstimator
 from .gait import XY_DONE, GaitParams, GaitPlan, swing_xy
+from .resting import RestingRoll
 from .model import EDGE_MODES, GRAVITY, RigidContactModel, wrap_angle, yaw_of
 from .nmpc import RobonionNMPC
 
@@ -64,7 +65,10 @@ CATCH_UNTIL = XY_DONE  # swing progress; later the swing foot comes down vertica
 # Holding on an edge
 STILL_SPAN = math.radians(0.3)  # a sole whose tilt stays within this for STILL_TIME rests on its edge (RESET)
 STILL_TIME = 0.2  # s
-RESET_RATE = 0.5  # rad/s, targets towards the standing posture while resting
+RESET_RATE = 0.1  # rad/s, targets towards the standing posture while resting
+ROLL_EDGES = ("left_edge", "right_edge")
+REST_TIME = 0.3  # s a sole's roll must stay within STILL_SPAN on its edge before it counts as level
+REST_MAX = math.radians(2.5)  # larger tilts are a real edge
 RECOVER_TIME = 0.6  # s of double support kept ahead while holding with both feet down
 PAUSE_AFTER = 0.1  # s into a hold before the plan pauses
 MAX_PAUSE = 3.0  # s
@@ -188,6 +192,7 @@ class RobonionController:
         self._hold_since = None
         self._calm = 0.0
         self._tilt_hist = []
+        self._rest = [RestingRoll(REST_TIME, STILL_SPAN, REST_MAX) for _ in (0, 1)]
 
         self._prepared = None
         self._since_nmpc = 0  # ticks since the NMPC last ran
@@ -228,6 +233,10 @@ class RobonionController:
         q_meas = np.r_[0.0, 0.0, 0.0, r, p, 0.0, joints]
 
         modes, changed = self.monitor.update(q_meas, np.r_[0.0, 0.0, 0.0, roll_d, pitch_d, 0.0, joints_d])
+        for i in (0, 1):
+            if self._rest[i].update(self.t, self.monitor.tilt[0, i], modes[i] in ROLL_EDGES):
+                self.monitor.absorb_roll(i)
+                changed[i] = True
         if not starting:
             self._ekf_base = self.ekf.update(
                 q_act, qd_act, accel, gyro, imu_quat_xyzw, modes, self.dt, np.array([r, p])

@@ -167,6 +167,8 @@ class ContactModeMonitor:
 
     def reset(self):
         self.tilt0 = np.zeros((2, 2))
+        self.trim = np.zeros((2, 2))  # tilt absorbed per sole, cleared when the foot leaves the ground
+        self.tilt = np.zeros((2, 2))
         self.modes = ["flat", "flat"]
         self.landed = [False, False]
         self._since_landed = [self.settle_ticks, self.settle_ticks]
@@ -179,7 +181,8 @@ class ContactModeMonitor:
     def update(self, q_meas: np.ndarray, qd_meas: np.ndarray) -> tuple[list[str], list[bool]]:
         """Kinematic update. q_meas / qd_meas: [0, 0, 0, pelvis roll, pitch, (yaw), model joints] and their
         rates. Returns the modes and which feet changed mode."""
-        tilt = np.array(self.m.f_tilt(q_meas)) - self.tilt0
+        tilt = np.array(self.m.f_tilt(q_meas)) - self.tilt0 - self.trim
+        self.tilt = tilt
         rate = np.array(self.m.f_tilt_rate(q_meas, qd_meas))
         P = np.array(self.m.f_corners(q_meas))
         low = np.array([P[2, :4].min(), P[2, 4:].min()])
@@ -189,6 +192,7 @@ class ContactModeMonitor:
             (roll, pitch), (roll_rate, pitch_rate), mode = tilt[:, i], rate[:, i], self.modes[i]
             if low[i] - low[1 - i] > self.h_air:
                 new[i] = "air"
+                self.trim[:, i] = 0.0
             elif mode == "air":
                 if low[i] - low[1 - i] <= self.h_land:
                     new[i] = landing_mode(roll, pitch, self.tilt_on)
@@ -225,6 +229,14 @@ class ContactModeMonitor:
         self._since_landed = [0 if lnd else n + 1 for lnd, n in zip(self.landed, self._since_landed)]
         self.modes = new
         return new, changed
+
+    def absorb_roll(self, i: int):
+        """Take the roll tilt of sole i as its level: a sole resting on its roll edge held by servo stiction never
+        crosses zero. The trim ends when the foot leaves the ground."""
+        self.trim[0, i] += self.tilt[0, i]
+        self.tilt[0, i] = 0.0
+        self.modes[i] = "flat"
+        self._rate_edge[i] = (None, 0)
 
     def release(
         self, fz: np.ndarray, q_meas: np.ndarray, cref: np.ndarray, pc: np.ndarray

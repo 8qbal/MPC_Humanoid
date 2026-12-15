@@ -53,8 +53,9 @@ CALIBRATION_START = 1.5
 GAIT_START = 2.0
 
 # Contact-mode monitor
-MONITOR_TILT = math.radians(0.3)  # was 0.2 deg (tuned on the stiff, frictionless servo): with the BAM servos a pelvis
-# pitch of 0.2 deg at the end of a fast swing flagged a toe edge, and the catch made it worse
+MONITOR_TILT = math.radians(0.5)  # was 0.2 deg (tuned on the stiff, frictionless servo). With the BAM servos the
+# pelvis pitch grows to 0.3 deg late in a swing at 0.25 m/s: at 0.3 deg
+# that flagged a toe edge and the catch pulled the landing foot back; 0.4 still fell once in 3, 0.5 and 0.6 are clean
 MONITOR_LEAD = 0.015  # s: an edge is flagged when tilt + lead * rate passes the tilt threshold
 MONITOR_TICKS = 3  # same edge on consecutive ticks, so touchdown impacts and wobble are not edges
 MONITOR_SETTLE = 3  # ticks after a touchdown in which the other foot is not released by force
